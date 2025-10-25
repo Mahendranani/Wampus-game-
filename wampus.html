@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>Hunt the Wumpus</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+        body {
+            background: #0f1724;
+            color: #e6eef8;
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px
+        }
+
+        h1 {
+            color: #38bdf8
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(5, 70px);
+            gap: 6px;
+            margin: 10px 0
+        }
+
+        .tile {
+            width: 70px;
+            height: 70px;
+            background: #16283a;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            position: relative
+        }
+
+        .visited {
+            background: #1d3b5f
+        }
+
+        .start {
+            border: 2px solid #38bdf8
+        }
+
+        .hint {
+            position: absolute;
+            bottom: 2px;
+            right: 4px;
+            font-size: 14px
+        }
+
+        .controls {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px
+        }
+
+        .row {
+            display: flex;
+            gap: 6px
+        }
+
+        button {
+            background: #243b53;
+            border: 1px solid #38bdf8;
+            color: #e6eef8;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer
+        }
+
+        button:hover {
+            background: #38bdf8;
+            color: #032030
+        }
+
+        #messages {
+            background: #102437;
+            border-radius: 6px;
+            padding: 10px;
+            width: 350px;
+            height: 140px;
+            overflow-y: auto;
+            font-size: 14px;
+            margin-top: 12px
+        }
+    </style>
+</head>
+
+<body>
+    <h1>🧭 Hunt the Wumpus</h1>
+    <div id="grid" class="grid"></div>
+
+    <div class="controls">
+        <button id="up">⬆️</button>
+        <div class="row">
+            <button id="left">⬅️</button>
+            <button id="down">⬇️</button>
+            <button id="right">➡️</button>
+        </div>
+        <div class="row">
+            <button id="restart">🔁 Restart</button>
+        </div>
+    </div>
+    <div id="messages"></div>
+
+    <script>
+        const N = 5, pitsCount = 3;
+        let game;
+
+        const idx = (r, c) => r * N + c;
+        const inBounds = (r, c) => r >= 0 && c >= 0 && r < N && c < N;
+        const neighbors = (r, c) => [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]].filter(([rr, cc]) => inBounds(rr, cc));
+        function randCell(exclude) { while (true) { let r = Math.floor(Math.random() * N), c = Math.floor(Math.random() * N); let k = `${r},${c}`; if (!exclude.has(k)) return [r, c]; } }
+        function createGame() {
+            const board = Array(N * N).fill().map(() => ({ pit: false, wumpus: false, gold: false, visited: false }));
+            const used = new Set(["0,0"]);
+            // Wumpus
+            let [wr, wc] = randCell(used); board[idx(wr, wc)].wumpus = true; used.add(`${wr},${wc}`);
+            // pits
+            for (let i = 0; i < pitsCount; i++) { let [pr, pc] = randCell(used); board[idx(pr, pc)].pit = true; used.add(`${pr},${pc}`); }
+            // gold - guaranteed safe cell
+            let [gr, gc] = randCell(used); board[idx(gr, gc)].gold = true; used.add(`${gr},${gc}`);
+            board[0].visited = true;
+            return { board, player: { r: 0, c: 0, hasGold: false, alive: true, arrow: true }, wumpus: { r: wr, c: wc, alive: true }, reveal: false };
+        }
+
+        function percept(r, c) {
+            let stench = false, breeze = false, glitter = false;
+            for (const [rr, cc] of neighbors(r, c)) {
+                const t = game.board[idx(rr, cc)];
+                if (t.wumpus && game.wumpus.alive) stench = true;
+                if (t.pit) breeze = true;
+            }
+            if (game.board[idx(r, c)].gold) glitter = true;
+            return { stench, breeze, glitter };
+        }
+        function msg(t, imp = false) { let m = document.getElementById("messages"); let d = document.createElement("div"); d.textContent = t; if (imp) d.style.color = "#38bdf8"; m.prepend(d); }
+
+        function render() {
+            const grid = document.getElementById("grid"); grid.innerHTML = "";
+            for (let r = 0; r < N; r++)for (let c = 0; c < N; c++) {
+                const cell = game.board[idx(r, c)];
+                const vis = cell.visited || game.reveal;
+                const div = document.createElement("div");
+                div.className = "tile" + (vis ? " visited" : "") + (r == 0 && c == 0 ? " start" : "");
+                let e = "";
+                if (r == game.player.r && c == game.player.c) e = "🧍";
+                else if (vis) {
+                    if (cell.gold && !game.player.hasGold) e = "💰";
+                    if (cell.wumpus && game.wumpus.alive) e = "👾";
+                    if (!game.wumpus.alive && cell.wumpus) e = "💀";
+                    if (cell.pit) e = "🕳️";
+                }
+                div.textContent = e;
+                if (vis && !game.reveal) {
+                    const per = percept(r, c); let hint = "";
+                    if (per.stench) hint += "👃"; if (per.breeze) hint += "💨"; if (per.glitter && !game.player.hasGold) hint += "✨";
+                    if (hint) { let h = document.createElement("div"); h.className = "hint"; h.textContent = hint; div.appendChild(h); }
+                }
+                grid.appendChild(div);
+            }
+        }
+        function revealAll() { game.reveal = true; render(); }
+        function endGame(t) { msg(t, true); msg("🗺️ Revealing full map...", true); revealAll(); }
+
+        function move(dr, dc) {
+            if (!game.player.alive) return;
+            let nr = game.player.r + dr, nc = game.player.c + dc;
+            if (!inBounds(nr, nc)) { msg("❌ You hit a wall."); return; }
+            const cell = game.board[idx(nr, nc)];
+            game.player.r = nr; game.player.c = nc; cell.visited = true;
+            if (cell.pit) { game.player.alive = false; return endGame("💀 You fell into a pit!"); }
+            if (cell.wumpus && game.wumpus.alive) { game.player.alive = false; return endGame("👾 The Wumpus ate you!"); }
+            if (cell.gold && !game.player.hasGold) { game.player.hasGold = true; cell.gold = false; msg("💰 You grabbed the gold! Return to start!", true); }
+            if (game.player.hasGold && nr == 0 && nc == 0) { game.player.alive = false; return endGame("🎉 You escaped with the gold! YOU WIN!"); }
+            render();
+            const p = percept(nr, nc);
+            if (p.stench) msg("👃 You smell something foul nearby.");
+            if (p.breeze) msg("💨 You feel a breeze… pits nearby.");
+            if (p.glitter && !game.player.hasGold) msg("✨ You see a glitter!");
+        }
+        function shoot(dir) {
+            if (!game.player.alive) return;
+            if (!game.player.arrow) { msg("🪶 No arrows left."); return; }
+            game.player.arrow = false;
+            let [dr, dc] = [0, 0]; if (dir == "up") dr = -1; if (dir == "down") dr = 1; if (dir == "left") dc = -1; if (dir == "right") dc = 1;
+            let r = game.player.r, c = game.player.c;
+            while (true) {
+                r += dr; c += dc;
+                if (!inBounds(r, c)) { msg("💨 Arrow hits a wall."); break; }
+                const cell = game.board[idx(r, c)];
+                if (cell.wumpus && game.wumpus.alive) { cell.wumpus = false; game.wumpus.alive = false; msg("💥 You killed the Wumpus!", true); break; }
+            }
+            render();
+        }
+
+        function setup() {
+            up.onclick = () => move(-1, 0);
+            down.onclick = () => move(1, 0);
+            left.onclick = () => move(0, -1);
+            right.onclick = () => move(0, 1);
+            restart.onclick = init;
+            document.addEventListener("keydown", e => {
+                if (e.key == "ArrowUp") move(-1, 0);
+                if (e.key == "ArrowDown") move(1, 0);
+                if (e.key == "ArrowLeft") move(0, -1);
+                if (e.key == "ArrowRight") move(0, 1);
+                if (e.key.toLowerCase() == "w") shoot("up");
+                if (e.key.toLowerCase() == "a") shoot("left");
+                if (e.key.toLowerCase() == "s") shoot("down");
+                if (e.key.toLowerCase() == "d") shoot("right");
+                if (e.key.toLowerCase() == "r") init();
+            });
+        }
+        function init() {
+            game = createGame();
+            document.getElementById("messages").innerHTML = "";
+            msg("🎯 New game! Arrows move, WASD shoot, R restarts.");
+            render();
+        }
+        setup(); init();
+    </script>
+</body>
+
+</html>
